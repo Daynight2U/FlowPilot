@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FlowPilot 智控流</string>
+    <string name="crop_activity_label">裁剪找图模板</string>
+    <string name="accessibility_service_description">用于读取界面控件文字/ID、执行自定义点击滑动手势与条件判断自动化流程。仅在您主动启动流程时运行。</string>
+    <string name="capture_notification_channel">屏幕视觉捕获</string>
+    <string name="capture_notification_title">FlowPilot 屏幕视觉已就绪</string>
+    <string name="capture_notification_text">正在为 OCR 文字识别、找色与找图提供截图能力</string>
+</resources>
