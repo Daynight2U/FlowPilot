@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 class FlowAccessibilityService : AccessibilityService() {
 
@@ -47,12 +48,16 @@ class FlowAccessibilityService : AccessibilityService() {
     }
 
     suspend fun dispatchTap(x: Float, y: Float, durationMs: Long = 80L): Boolean {
+        val safeDuration = durationMs.coerceIn(20L, 1000L)
         val path = Path().apply {
             moveTo(x.coerceAtLeast(1f), y.coerceAtLeast(1f))
             lineTo(x.coerceAtLeast(1f), y.coerceAtLeast(1f))
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(20L, 1000L))
-        return dispatchGestureAsync(GestureDescription.Builder().addStroke(stroke).build())
+        val stroke = GestureDescription.StrokeDescription(path, 0L, safeDuration)
+        return dispatchGestureAsync(
+            GestureDescription.Builder().addStroke(stroke).build(),
+            timeoutMs = safeDuration + 1500L
+        )
     }
 
     suspend fun dispatchSwipe(
@@ -62,35 +67,41 @@ class FlowAccessibilityService : AccessibilityService() {
         endY: Float,
         durationMs: Long = 400L
     ): Boolean {
+        val safeDuration = durationMs.coerceIn(50L, 5000L)
         val path = Path().apply {
             moveTo(startX.coerceAtLeast(1f), startY.coerceAtLeast(1f))
             lineTo(endX.coerceAtLeast(1f), endY.coerceAtLeast(1f))
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(50L, 5000L))
-        return dispatchGestureAsync(GestureDescription.Builder().addStroke(stroke).build())
+        val stroke = GestureDescription.StrokeDescription(path, 0L, safeDuration)
+        return dispatchGestureAsync(
+            GestureDescription.Builder().addStroke(stroke).build(),
+            timeoutMs = safeDuration + 1500L
+        )
     }
 
-    private suspend fun dispatchGestureAsync(gesture: GestureDescription): Boolean =
-        suspendCancellableCoroutine { cont ->
-            val dispatched = runCatching {
-                dispatchGesture(
-                    gesture,
-                    object : GestureResultCallback() {
-                        override fun onCompleted(gestureDescription: GestureDescription?) {
-                            if (cont.isActive) cont.resume(true)
-                        }
+    private suspend fun dispatchGestureAsync(gesture: GestureDescription, timeoutMs: Long): Boolean =
+        withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                val dispatched = runCatching {
+                    dispatchGesture(
+                        gesture,
+                        object : GestureResultCallback() {
+                            override fun onCompleted(gestureDescription: GestureDescription?) {
+                                if (cont.isActive) cont.resume(true)
+                            }
 
-                        override fun onCancelled(gestureDescription: GestureDescription?) {
-                            if (cont.isActive) cont.resume(false)
-                        }
-                    },
-                    null
-                )
-            }.getOrDefault(false)
-            if (!dispatched && cont.isActive) {
-                cont.resume(false)
+                            override fun onCancelled(gestureDescription: GestureDescription?) {
+                                if (cont.isActive) cont.resume(false)
+                            }
+                        },
+                        null
+                    )
+                }.getOrDefault(false)
+                if (!dispatched && cont.isActive) {
+                    cont.resume(false)
+                }
             }
-        }
+        } ?: false
 
     fun performSystemAction(action: SystemKeyAction): Boolean {
         val code = when (action) {
@@ -104,34 +115,36 @@ class FlowAccessibilityService : AccessibilityService() {
 
     suspend fun captureScreenBitmap(): Bitmap? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        return suspendCancellableCoroutine { cont ->
-            runCatching {
-                takeScreenshot(
-                    Display.DEFAULT_DISPLAY,
-                    mainExecutor,
-                    object : TakeScreenshotCallback {
-                        override fun onSuccess(screenshot: ScreenshotResult) {
-                            val buffer = screenshot.hardwareBuffer
-                            val bitmap = try {
-                                val wrapped = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
-                                wrapped?.copy(Bitmap.Config.ARGB_8888, false).also {
-                                    wrapped?.recycle()
+        return withTimeoutOrNull(2500L) {
+            suspendCancellableCoroutine { cont ->
+                runCatching {
+                    takeScreenshot(
+                        Display.DEFAULT_DISPLAY,
+                        mainExecutor,
+                        object : TakeScreenshotCallback {
+                            override fun onSuccess(screenshot: ScreenshotResult) {
+                                val buffer = screenshot.hardwareBuffer
+                                val bitmap = try {
+                                    val wrapped = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                                    wrapped?.copy(Bitmap.Config.ARGB_8888, false).also {
+                                        wrapped?.recycle()
+                                    }
+                                } catch (_: Throwable) {
+                                    null
+                                } finally {
+                                    buffer.close()
                                 }
-                            } catch (_: Throwable) {
-                                null
-                            } finally {
-                                buffer.close()
+                                if (cont.isActive) cont.resume(bitmap)
                             }
-                            if (cont.isActive) cont.resume(bitmap)
-                        }
 
-                        override fun onFailure(errorCode: Int) {
-                            if (cont.isActive) cont.resume(null)
+                            override fun onFailure(errorCode: Int) {
+                                if (cont.isActive) cont.resume(null)
+                            }
                         }
-                    }
-                )
-            }.onFailure {
-                if (cont.isActive) cont.resume(null)
+                    )
+                }.onFailure {
+                    if (cont.isActive) cont.resume(null)
+                }
             }
         }
     }

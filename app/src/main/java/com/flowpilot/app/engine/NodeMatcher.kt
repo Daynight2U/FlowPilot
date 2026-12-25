@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.flowpilot.app.model.ClickStrategy
 import com.flowpilot.app.model.MatchHit
 import com.flowpilot.app.model.TargetSpec
@@ -31,6 +32,13 @@ object NodeMatcher {
         }
     }
 
+    private data class CandidateNode(
+        val node: AccessibilityNodeInfo,
+        val isVisible: Boolean,
+        val top: Int,
+        val left: Int
+    )
+
     private fun collectRoots(service: AccessibilityService, selfPackageName: String): List<AccessibilityNodeInfo> {
         val roots = mutableListOf<AccessibilityNodeInfo>()
         val seenWindowIds = mutableSetOf<Int>()
@@ -44,6 +52,7 @@ object NodeMatcher {
         val windows = runCatching { service.windows }.getOrNull().orEmpty()
         for (window in windows) {
             if (window.id in seenWindowIds) continue
+            if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
             val root = runCatching { window.root }.getOrNull() ?: continue
             val pkg = root.packageName?.toString().orEmpty()
             if (pkg == selfPackageName) continue
@@ -53,6 +62,62 @@ object NodeMatcher {
         return roots
     }
 
+    private fun nodeMatchesTarget(
+        node: AccessibilityNodeInfo,
+        target: TargetSpec,
+        screenW: Int,
+        screenH: Int,
+        rect: Rect
+    ): Boolean {
+        if (target.text.isBlank() && target.viewId.isBlank() && target.className.isBlank()) {
+            return false
+        }
+        val pkg = node.packageName?.toString().orEmpty()
+        if (target.packageName.isNotBlank() && !pkg.contains(target.packageName, ignoreCase = true)) {
+            return false
+        }
+        val viewId = node.viewIdResourceName.orEmpty()
+        if (target.viewId.isNotBlank() && !viewId.contains(target.viewId, ignoreCase = true)) {
+            return false
+        }
+        val cls = node.className?.toString().orEmpty()
+        if (target.className.isNotBlank() && !cls.contains(target.className, ignoreCase = true)) {
+            return false
+        }
+        if (target.clickableOnly && !node.isClickable) {
+            return false
+        }
+        if (target.text.isNotBlank()) {
+            val text = node.text?.toString().orEmpty()
+            val desc = node.contentDescription?.toString().orEmpty()
+            val textOk = matchesText(text, target.text, target.matchMode) ||
+                matchesText(desc, target.text, target.matchMode)
+            if (!textOk) return false
+        }
+        node.getBoundsInScreen(rect)
+        val intersectsScreen = rect.width() > 0 && rect.height() > 0 &&
+            rect.right > 0 && rect.bottom > 0 &&
+            rect.left < screenW && rect.top < screenH
+        if (!intersectsScreen) return false
+        if (target.roi != null) {
+            val cxRatio = rect.centerX().toFloat() / screenW
+            val cyRatio = rect.centerY().toFloat() / screenH
+            if (cxRatio !in target.roi.left..target.roi.right || cyRatio !in target.roi.top..target.roi.bottom) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun sortCandidates(candidates: List<CandidateNode>): List<AccessibilityNodeInfo> =
+        candidates
+            .sortedWith(
+                compareByDescending<CandidateNode> { it.isVisible }
+                    .thenBy { it.top }
+                    .thenBy { it.left }
+            )
+            .map { it.node }
+
     private fun findMatchingNodes(
         service: AccessibilityService,
         target: TargetSpec,
@@ -61,78 +126,74 @@ object NodeMatcher {
         val display = service.resources.displayMetrics
         val screenW = display.widthPixels.coerceAtLeast(1)
         val screenH = display.heightPixels.coerceAtLeast(1)
-        val results = mutableListOf<AccessibilityNodeInfo>()
+        val roots = collectRoots(service, selfPackageName)
+        if (roots.isEmpty()) return emptyList()
+
         val rect = Rect()
 
-        fun traverse(node: AccessibilityNodeInfo?) {
-            if (node == null) return
-
-            val pkg = node.packageName?.toString().orEmpty()
-            val viewId = node.viewIdResourceName.orEmpty()
-            val cls = node.className?.toString().orEmpty()
-            val text = node.text?.toString().orEmpty()
-            val desc = node.contentDescription?.toString().orEmpty()
-
-            var matched = true
-            if (target.packageName.isNotBlank() && !pkg.contains(target.packageName, ignoreCase = true)) {
-                matched = false
-            }
-            if (matched && target.viewId.isNotBlank() && !viewId.contains(target.viewId, ignoreCase = true)) {
-                matched = false
-            }
-            if (matched && target.className.isNotBlank() && !cls.contains(target.className, ignoreCase = true)) {
-                matched = false
-            }
-            if (matched && target.clickableOnly && !node.isClickable) {
-                matched = false
-            }
-            if (matched && target.text.isNotBlank()) {
-                val textOk = matchesText(text, target.text, target.matchMode) ||
-                    matchesText(desc, target.text, target.matchMode)
-                if (!textOk) matched = false
-            }
-            if (matched && target.text.isBlank() && target.viewId.isBlank() && target.className.isBlank()) {
-                matched = false
-            }
-
-            if (matched) {
-                node.getBoundsInScreen(rect)
-                val intersectsScreen = rect.width() > 0 && rect.height() > 0 &&
-                    rect.right > 0 && rect.bottom > 0 &&
-                    rect.left < screenW && rect.top < screenH
-                val inRoi = if (target.roi == null || !intersectsScreen) {
-                    intersectsScreen
-                } else {
-                    val cxRatio = rect.centerX().toFloat() / screenW
-                    val cyRatio = rect.centerY().toFloat() / screenH
-                    cxRatio in target.roi.left..target.roi.right &&
-                        cyRatio in target.roi.top..target.roi.bottom
+        // Fast Path A: native ViewId lookup (single Binder IPC)
+        if (target.viewId.isNotBlank()) {
+            val fast = mutableListOf<CandidateNode>()
+            for (root in roots) {
+                val found = runCatching { root.findAccessibilityNodeInfosByViewId(target.viewId) }
+                    .getOrNull().orEmpty()
+                for (node in found) {
+                    if (nodeMatchesTarget(node, target, screenW, screenH, rect)) {
+                        fast.add(CandidateNode(node, node.isVisibleToUser, rect.top, rect.left))
+                    }
                 }
-                if (inRoi) {
-                    results.add(node)
+            }
+            if (fast.isNotEmpty()) {
+                return sortCandidates(fast)
+            }
+        }
+
+        // Fast Path B: native Text lookup (single Binder IPC)
+        if (target.text.isNotBlank() && target.matchMode != TextMatchMode.REGEX) {
+            val fast = mutableListOf<CandidateNode>()
+            for (root in roots) {
+                val found = runCatching { root.findAccessibilityNodeInfosByText(target.text) }
+                    .getOrNull().orEmpty()
+                for (node in found) {
+                    if (nodeMatchesTarget(node, target, screenW, screenH, rect)) {
+                        fast.add(CandidateNode(node, node.isVisibleToUser, rect.top, rect.left))
+                    }
                 }
+            }
+            if (fast.isNotEmpty()) {
+                return sortCandidates(fast)
+            }
+        }
+
+        // Bounded Fallback DFS (prevents multi-second stalls on huge WebView/RecyclerView trees)
+        val results = mutableListOf<CandidateNode>()
+        val deadlineMs = System.currentTimeMillis() + 350L
+        val maxVisited = 450
+        val maxDepth = 28
+        var visited = 0
+
+        fun traverse(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || visited >= maxVisited || depth > maxDepth || System.currentTimeMillis() > deadlineMs) {
+                return
+            }
+            visited++
+
+            if (nodeMatchesTarget(node, target, screenW, screenH, rect)) {
+                results.add(CandidateNode(node, node.isVisibleToUser, rect.top, rect.left))
             }
 
             val childCount = node.childCount
             for (i in 0 until childCount) {
-                traverse(node.getChild(i))
+                if (visited >= maxVisited || System.currentTimeMillis() > deadlineMs) return
+                traverse(node.getChild(i), depth + 1)
             }
         }
 
-        for (root in collectRoots(service, selfPackageName)) {
-            traverse(root)
+        for (root in roots) {
+            if (visited >= maxVisited || System.currentTimeMillis() > deadlineMs) break
+            traverse(root, 0)
         }
-        return results.sortedWith(
-            compareByDescending<AccessibilityNodeInfo> { it.isVisibleToUser }
-                .thenBy {
-                    it.getBoundsInScreen(rect)
-                    rect.top
-                }
-                .thenBy {
-                    it.getBoundsInScreen(rect)
-                    rect.left
-                }
-        )
+        return sortCandidates(results)
     }
 
     fun findNode(
@@ -252,9 +313,22 @@ object NodeMatcher {
         val list = mutableListOf<UiNodeSnapshot>()
         val seen = mutableSetOf<String>()
         val rect = Rect()
+        val deadlineMs = System.currentTimeMillis() + 500L
+        val maxVisited = 600
+        val maxDepth = 28
+        var visited = 0
 
-        fun traverse(node: AccessibilityNodeInfo?) {
-            if (node == null || list.size >= maxCount) return
+        fun traverse(node: AccessibilityNodeInfo?, depth: Int) {
+            if (
+                node == null ||
+                list.size >= maxCount ||
+                visited >= maxVisited ||
+                depth > maxDepth ||
+                System.currentTimeMillis() > deadlineMs
+            ) {
+                return
+            }
+            visited++
 
             val text = node.text?.toString().orEmpty().trim()
             val desc = node.contentDescription?.toString().orEmpty().trim()
@@ -287,12 +361,14 @@ object NodeMatcher {
 
             val childCount = node.childCount
             for (i in 0 until childCount) {
-                traverse(node.getChild(i))
+                if (list.size >= maxCount || visited >= maxVisited || System.currentTimeMillis() > deadlineMs) return
+                traverse(node.getChild(i), depth + 1)
             }
         }
 
         for (root in collectRoots(service, selfPackageName)) {
-            traverse(root)
+            if (list.size >= maxCount || visited >= maxVisited || System.currentTimeMillis() > deadlineMs) break
+            traverse(root, 0)
         }
         return list.sortedBy { it.top * 10000 + it.left }
     }
