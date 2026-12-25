@@ -15,206 +15,153 @@ object PresetTemplates {
         matchMode = TextMatchMode.CONTAINS
     )
 
-    private fun youpinBuyZeroRentSteps(): List<FlowStep> = listOf(
-        FlowStep.ClickTargetStep(
-            name = "点击「0元租」",
-            target = youpinAutoText("0元租"),
-            timeoutMs = 2000L,
-            clickStrategy = ClickStrategy.GESTURE_ONLY,
-            continueOnFail = true
-        ),
-        FlowStep.WaitForConditionStep(
-            name = "等待出现「无保障」",
-            condition = FlowCondition.TargetExists(youpinAutoText("无保障")),
-            timeoutMs = 2500L,
-            pollIntervalMs = 200L,
-            failOnTimeout = false
-        ),
-        FlowStep.ClickTargetStep(
-            name = "点击「无保障」",
-            target = youpinAutoText("无保障"),
-            timeoutMs = 2000L,
-            clickStrategy = ClickStrategy.GESTURE_ONLY,
-            continueOnFail = true
-        ),
-        FlowStep.WaitForConditionStep(
-            name = "等待出现「先享后付」",
-            condition = FlowCondition.TargetExists(youpinAutoText("先享后付")),
-            timeoutMs = 2500L,
-            pollIntervalMs = 200L,
-            failOnTimeout = false
-        ),
-        FlowStep.ClickTargetStep(
-            name = "点击「先享后付」",
-            target = youpinAutoText("先享后付"),
-            timeoutMs = 2000L,
-            clickStrategy = ClickStrategy.GESTURE_ONLY,
-            continueOnFail = true
-        ),
-        FlowStep.WaitForConditionStep(
-            name = "等待下单结果（已被人下单 或 跳转支付）",
-            condition = FlowCondition.AnyOf(
-                listOf(
-                    FlowCondition.TargetExists(youpinAutoText("已被人下单")),
-                    FlowCondition.TargetExists(youpinAutoText("温馨提示")),
-                    FlowCondition.TargetExists(youpinAutoText("支付宝")),
-                    FlowCondition.TargetExists(youpinAutoText("微信支付")),
-                    FlowCondition.TargetExists(youpinAutoText("确认支付")),
-                    FlowCondition.TargetExists(youpinAutoText("立即支付")),
-                    FlowCondition.TargetExists(youpinAutoText("收银台")),
-                    FlowCondition.InApp("com.eg.android.AlipayGphone")
-                )
-            ),
-            timeoutMs = 4500L,
-            pollIntervalMs = 250L,
-            failOnTimeout = false
-        ),
-        FlowStep.IfBranchStep(
-            name = "如果弹出「温馨提示：该商品已被人下单」",
-            condition = FlowCondition.AnyOf(
-                listOf(
-                    FlowCondition.TargetExists(youpinAutoText("已被人下单")),
-                    FlowCondition.TargetExists(youpinAutoText("温馨提示"))
-                )
-            ),
-            thenSteps = listOf(
-                FlowStep.ToastLogStep(
-                    name = "记录已被抢",
-                    message = "该商品已被人下单，回到刷新页继续刷新",
-                    showToast = true
-                ),
-                FlowStep.IfBranchStep(
-                    name = "关闭温馨提示弹窗",
-                    condition = FlowCondition.AnyOf(
-                        listOf(
-                            FlowCondition.TargetExists(youpinAutoText("我知道了")),
-                            FlowCondition.TargetExists(youpinAutoText("确定"))
-                        )
-                    ),
-                    thenSteps = listOf(
-                        FlowStep.ClickTargetStep(
-                            name = "点击「我知道了」",
-                            target = youpinAutoText("我知道了"),
-                            timeoutMs = 600L,
-                            clickStrategy = ClickStrategy.GESTURE_ONLY,
-                            continueOnFail = true
-                        ),
-                        FlowStep.ClickTargetStep(
-                            name = "点击「确定」",
-                            target = youpinAutoText("确定"),
-                            timeoutMs = 600L,
-                            clickStrategy = ClickStrategy.GESTURE_ONLY,
-                            continueOnFail = true
-                        )
-                    ),
-                    elseSteps = listOf(
-                        FlowStep.GlobalActionStep(
-                            name = "返回关闭弹窗",
-                            action = SystemKeyAction.BACK
-                        )
-                    )
+    private fun youpinIsOnPage1Condition(): FlowCondition = FlowCondition.AnyOf(
+        listOf(
+            FlowCondition.TargetExists(youpinAutoText("免费领一单")),
+            FlowCondition.TargetExists(youpinAutoText("请输入饰品关键词")),
+            FlowCondition.TargetExists(youpinAutoText("我的资格"))
+        )
+    )
+
+    private fun youpinReturnToPage1Steps(): List<FlowStep> = listOf(
+        FlowStep.LoopStep(
+            name = "返回直到回到第一页（最多4次）",
+            mode = LoopMode.UNTIL_CONDITION,
+            maxIterations = 4,
+            condition = youpinIsOnPage1Condition(),
+            bodySteps = listOf(
+                FlowStep.GlobalActionStep(
+                    name = "按返回键",
+                    action = SystemKeyAction.BACK
                 ),
                 FlowStep.DelayStep(
-                    name = "关闭弹窗缓冲",
-                    minMs = 250L,
-                    maxMs = 400L
-                ),
-                FlowStep.IfBranchStep(
-                    name = "若仍在商品页则返回刷新列表",
-                    condition = FlowCondition.AnyOf(
-                        listOf(
-                            FlowCondition.TargetExists(youpinAutoText("0元租")),
-                            FlowCondition.TargetExists(youpinAutoText("先享后付")),
-                            FlowCondition.TargetExists(youpinAutoText("无保障"))
-                        )
-                    ),
-                    thenSteps = listOf(
-                        FlowStep.GlobalActionStep(
-                            name = "返回刷新页",
-                            action = SystemKeyAction.BACK
-                        )
-                    )
-                ),
-                FlowStep.DelayStep(
-                    name = "回到刷新页缓冲",
-                    minMs = 200L,
-                    maxMs = 350L
-                )
-            ),
-            elseSteps = listOf(
-                FlowStep.IfBranchStep(
-                    name = "如果成功跳转支付页面",
-                    condition = FlowCondition.AnyOf(
-                        listOf(
-                            FlowCondition.TargetExists(youpinAutoText("支付宝")),
-                            FlowCondition.TargetExists(youpinAutoText("微信支付")),
-                            FlowCondition.TargetExists(youpinAutoText("确认支付")),
-                            FlowCondition.TargetExists(youpinAutoText("立即支付")),
-                            FlowCondition.TargetExists(youpinAutoText("收银台")),
-                            FlowCondition.TargetExists(youpinAutoText("支付")),
-                            FlowCondition.InApp("com.eg.android.AlipayGphone")
-                        )
-                    ),
-                    thenSteps = listOf(
-                        FlowStep.ToastLogStep(
-                            name = "抢租成功提示",
-                            message = "已成功跳转支付页面！抢租成功，请尽快支付",
-                            showToast = true
-                        ),
-                        FlowStep.StopFlowStep(name = "成功跳转支付，停止流程")
-                    ),
-                    elseSteps = listOf(
-                        FlowStep.ToastLogStep(
-                            name = "未检测到支付页",
-                            message = "未检测到支付页，返回继续刷新",
-                            showToast = false
-                        ),
-                        FlowStep.GlobalActionStep(
-                            name = "返回列表继续刷新",
-                            action = SystemKeyAction.BACK
-                        ),
-                        FlowStep.DelayStep(
-                            name = "返回缓冲",
-                            minMs = 300L,
-                            maxMs = 500L
-                        )
-                    )
+                    name = "等待页面返回",
+                    minMs = 300L,
+                    maxMs = 450L
                 )
             )
         )
     )
 
+    private fun youpinPaymentSuccessCondition(): FlowCondition = FlowCondition.AnyOf(
+        listOf(
+            FlowCondition.TargetExists(youpinAutoText("Go to Alipay")),
+            FlowCondition.TargetExists(youpinAutoText("Alipay")),
+            FlowCondition.TargetExists(youpinAutoText("支付宝")),
+            FlowCondition.TargetExists(youpinAutoText("微信支付")),
+            FlowCondition.TargetExists(youpinAutoText("确认支付")),
+            FlowCondition.TargetExists(youpinAutoText("立即支付")),
+            FlowCondition.TargetExists(youpinAutoText("收银台")),
+            FlowCondition.InApp("com.eg.android.AlipayGphone")
+        )
+    )
+
+    private fun youpinDismissTakenDialogAndReturnSteps(): List<FlowStep> = listOf(
+        FlowStep.ToastLogStep(
+            name = "记录已被抢",
+            message = "该商品已被人下单，回到第一页继续刷新",
+            showToast = true
+        ),
+        FlowStep.IfBranchStep(
+            name = "关闭温馨提示弹窗",
+            condition = FlowCondition.AnyOf(
+                listOf(
+                    FlowCondition.TargetExists(youpinAutoText("我知道了")),
+                    FlowCondition.TargetExists(youpinAutoText("确定"))
+                )
+            ),
+            thenSteps = listOf(
+                FlowStep.ClickTargetStep(
+                    name = "点击「我知道了」",
+                    target = youpinAutoText("我知道了"),
+                    timeoutMs = 600L,
+                    clickStrategy = ClickStrategy.GESTURE_ONLY,
+                    continueOnFail = true
+                ),
+                FlowStep.ClickTargetStep(
+                    name = "点击「确定」",
+                    target = youpinAutoText("确定"),
+                    timeoutMs = 600L,
+                    clickStrategy = ClickStrategy.GESTURE_ONLY,
+                    continueOnFail = true
+                )
+            ),
+            elseSteps = listOf(
+                FlowStep.GlobalActionStep(
+                    name = "返回关闭弹窗",
+                    action = SystemKeyAction.BACK
+                )
+            )
+        ),
+        FlowStep.DelayStep(
+            name = "关闭弹窗缓冲",
+            minMs = 200L,
+            maxMs = 350L
+        )
+    ) + youpinReturnToPage1Steps()
+
     fun youpinKnifeRental(): AutomationFlow = AutomationFlow(
-        id = "preset-youpin-knife-rental-v2",
-        name = "悠悠有品租刀 v2（控件+OCR双模抢0元租）",
-        description = "同时兼容【在刀皮列表页】与【直接停在0元租在租页】启动！全部采用智能文字(控件优先+自动OCR回退)与真实坐标手势点击，避开H5/WebView容器误点。",
+        id = "preset-youpin-knife-rental-v3",
+        name = "悠悠有品租刀 v3（第一页刷新抢0元租）",
+        description = "固定在第一页（CS2 → 免费租 → 免费领一单 → 匕首）循环下拉刷新。刷出目标刀皮后点进第二页，补货中自动返回第一页；有货依次点「0元租」→「无保障」→「先享后付」；已被下单自动关弹窗并退回第一页继续刷；出现 Go to Alipay / 支付宝支付页自动停止。",
         steps = listOf(
             FlowStep.SetVariableStep(
                 name = "第一步：填写你要租的CS刀皮关键词",
                 varName = "刀皮关键词",
                 op = VariableOp.SET,
-                value = "蝴蝶刀"
+                value = "暗影双匕"
             ),
             FlowStep.LoopStep(
-                name = "自动刷新抢租循环（最多999次）",
+                name = "第一页循环刷新抢租（最多999次）",
                 mode = LoopMode.FIXED_COUNT,
                 maxIterations = 999,
                 bodySteps = listOf(
+                    FlowStep.IfBranchStep(
+                        name = "若不在第一页则先返回第一页",
+                        condition = FlowCondition.AllOf(
+                            listOf(
+                                FlowCondition.TargetNotExists(youpinAutoText("免费领一单")),
+                                FlowCondition.TargetNotExists(youpinAutoText("请输入饰品关键词")),
+                                FlowCondition.TargetNotExists(youpinAutoText("我的资格"))
+                            )
+                        ),
+                        thenSteps = youpinReturnToPage1Steps()
+                    ),
                     FlowStep.PullToRefreshStep(
-                        name = "下拉刷新列表（避开顶部磨损标签）",
-                        startYRatio = 0.36f,
-                        endYRatio = 0.78f,
+                        name = "第一页下拉刷新刀皮列表",
+                        startYRatio = 0.52f,
+                        endYRatio = 0.86f,
                         xRatio = 0.50f,
-                        durationMs = 380L,
+                        durationMs = 360L,
                         waitAfterMs = 900L
                     ),
                     FlowStep.IfBranchStep(
-                        name = "分支1：当前屏已出现「0元租」按钮",
-                        condition = FlowCondition.TargetExists(youpinAutoText("0元租")),
-                        thenSteps = youpinBuyZeroRentSteps(),
-                        elseSteps = listOf(
+                        name = "如果第一页出现目标CS刀皮",
+                        condition = FlowCondition.TargetExists(youpinAutoText("{{刀皮关键词}}")),
+                        thenSteps = listOf(
+                            FlowStep.ClickTargetStep(
+                                name = "点进目标刀皮（进第二页）",
+                                target = youpinAutoText("{{刀皮关键词}}"),
+                                timeoutMs = 1500L,
+                                clickStrategy = ClickStrategy.GESTURE_ONLY,
+                                continueOnFail = true
+                            ),
+                            FlowStep.WaitForConditionStep(
+                                name = "等待第二页加载（补货中 / 0元租）",
+                                condition = FlowCondition.AnyOf(
+                                    listOf(
+                                        FlowCondition.TargetExists(youpinAutoText("正在补货中")),
+                                        FlowCondition.TargetExists(youpinAutoText("补货中")),
+                                        FlowCondition.TargetExists(youpinAutoText("0元租")),
+                                        FlowCondition.TargetExists(youpinAutoText("饰品将不间断补充"))
+                                    )
+                                ),
+                                timeoutMs = 3000L,
+                                pollIntervalMs = 200L,
+                                failOnTimeout = false
+                            ),
                             FlowStep.IfBranchStep(
-                                name = "分支2：如果显示「正在补货中」",
+                                name = "如果显示「该饰品正在补货中」",
                                 condition = FlowCondition.AnyOf(
                                     listOf(
                                         FlowCondition.TargetExists(youpinAutoText("正在补货中")),
@@ -224,87 +171,106 @@ object PresetTemplates {
                                 thenSteps = listOf(
                                     FlowStep.ToastLogStep(
                                         name = "记录补货中",
-                                        message = "该饰品正在补货中，返回接着刷新",
+                                        message = "该饰品正在补货中，返回第一页接着刷新",
                                         showToast = false
-                                    ),
-                                    FlowStep.GlobalActionStep(
-                                        name = "返回列表继续刷新",
-                                        action = SystemKeyAction.BACK
-                                    ),
-                                    FlowStep.DelayStep(
-                                        name = "返回缓冲",
-                                        minMs = 250L,
-                                        maxMs = 450L
                                     )
-                                ),
+                                ) + youpinReturnToPage1Steps(),
                                 elseSteps = listOf(
                                     FlowStep.IfBranchStep(
-                                        name = "分支3：如果列表出现目标CS刀皮",
-                                        condition = FlowCondition.TargetExists(youpinAutoText("{{刀皮关键词}}")),
+                                        name = "如果第二页有货（出现「0元租」）",
+                                        condition = FlowCondition.TargetExists(youpinAutoText("0元租")),
                                         thenSteps = listOf(
                                             FlowStep.ClickTargetStep(
-                                                name = "点进目标刀皮",
-                                                target = youpinAutoText("{{刀皮关键词}}"),
-                                                timeoutMs = 1500L,
+                                                name = "点击「0元租」（进确认订单页）",
+                                                target = youpinAutoText("0元租"),
+                                                timeoutMs = 2000L,
                                                 clickStrategy = ClickStrategy.GESTURE_ONLY,
                                                 continueOnFail = true
                                             ),
                                             FlowStep.WaitForConditionStep(
-                                                name = "等待详情页加载（补货中 / 0元租）",
+                                                name = "等待确认订单页加载（无保障 / 已被人下单）",
                                                 condition = FlowCondition.AnyOf(
                                                     listOf(
-                                                        FlowCondition.TargetExists(youpinAutoText("正在补货中")),
-                                                        FlowCondition.TargetExists(youpinAutoText("0元租")),
-                                                        FlowCondition.TargetExists(youpinAutoText("已被人下单"))
+                                                        FlowCondition.TargetExists(youpinAutoText("无保障")),
+                                                        FlowCondition.TargetExists(youpinAutoText("确认订单")),
+                                                        FlowCondition.TargetExists(youpinAutoText("已被人下单")),
+                                                        FlowCondition.TargetExists(youpinAutoText("温馨提示"))
                                                     )
                                                 ),
                                                 timeoutMs = 3000L,
-                                                pollIntervalMs = 250L,
+                                                pollIntervalMs = 200L,
                                                 failOnTimeout = false
                                             ),
                                             FlowStep.IfBranchStep(
-                                                name = "如果显示「该饰品正在补货中」",
+                                                name = "如果直接提示「该商品已被人下单」",
                                                 condition = FlowCondition.AnyOf(
                                                     listOf(
-                                                        FlowCondition.TargetExists(youpinAutoText("正在补货中")),
-                                                        FlowCondition.TargetExists(youpinAutoText("补货中"))
+                                                        FlowCondition.TargetExists(youpinAutoText("已被人下单")),
+                                                        FlowCondition.TargetExists(youpinAutoText("温馨提示"))
                                                     )
                                                 ),
-                                                thenSteps = listOf(
-                                                    FlowStep.ToastLogStep(
-                                                        name = "记录补货中",
-                                                        message = "该饰品正在补货中，返回接着刷新",
-                                                        showToast = false
-                                                    ),
-                                                    FlowStep.GlobalActionStep(
-                                                        name = "返回列表继续刷新",
-                                                        action = SystemKeyAction.BACK
+                                                thenSteps = youpinDismissTakenDialogAndReturnSteps(),
+                                                elseSteps = listOf(
+                                                    FlowStep.ClickTargetStep(
+                                                        name = "点击「无保障」",
+                                                        target = youpinAutoText("无保障"),
+                                                        timeoutMs = 2000L,
+                                                        clickStrategy = ClickStrategy.GESTURE_ONLY,
+                                                        continueOnFail = true
                                                     ),
                                                     FlowStep.DelayStep(
-                                                        name = "返回缓冲",
-                                                        minMs = 250L,
-                                                        maxMs = 450L
-                                                    )
-                                                ),
-                                                elseSteps = listOf(
+                                                        name = "等待选中无保障生效",
+                                                        minMs = 220L,
+                                                        maxMs = 340L
+                                                    ),
+                                                    FlowStep.ClickTargetStep(
+                                                        name = "点击「先享后付」",
+                                                        target = youpinAutoText("先享后付"),
+                                                        timeoutMs = 2000L,
+                                                        clickStrategy = ClickStrategy.GESTURE_ONLY,
+                                                        continueOnFail = true
+                                                    ),
+                                                    FlowStep.WaitForConditionStep(
+                                                        name = "等待下单结果（已被人下单 或 跳转支付宝）",
+                                                        condition = FlowCondition.AnyOf(
+                                                            listOf(
+                                                                FlowCondition.TargetExists(youpinAutoText("已被人下单")),
+                                                                FlowCondition.TargetExists(youpinAutoText("温馨提示")),
+                                                                youpinPaymentSuccessCondition()
+                                                            )
+                                                        ),
+                                                        timeoutMs = 4500L,
+                                                        pollIntervalMs = 200L,
+                                                        failOnTimeout = false
+                                                    ),
                                                     FlowStep.IfBranchStep(
-                                                        name = "如果有货（出现「0元租」）",
-                                                        condition = FlowCondition.TargetExists(youpinAutoText("0元租")),
-                                                        thenSteps = youpinBuyZeroRentSteps(),
+                                                        name = "如果弹出「温馨提示：该商品已被人下单」",
+                                                        condition = FlowCondition.AnyOf(
+                                                            listOf(
+                                                                FlowCondition.TargetExists(youpinAutoText("已被人下单")),
+                                                                FlowCondition.TargetExists(youpinAutoText("温馨提示"))
+                                                            )
+                                                        ),
+                                                        thenSteps = youpinDismissTakenDialogAndReturnSteps(),
                                                         elseSteps = listOf(
-                                                            FlowStep.ToastLogStep(
-                                                                name = "未检测到0元租",
-                                                                message = "未检测到「0元租」，返回继续刷新",
-                                                                showToast = false
-                                                            ),
-                                                            FlowStep.GlobalActionStep(
-                                                                name = "返回列表继续刷新",
-                                                                action = SystemKeyAction.BACK
-                                                            ),
-                                                            FlowStep.DelayStep(
-                                                                name = "返回缓冲",
-                                                                minMs = 250L,
-                                                                maxMs = 450L
+                                                            FlowStep.IfBranchStep(
+                                                                name = "如果成功跳转支付宝支付",
+                                                                condition = youpinPaymentSuccessCondition(),
+                                                                thenSteps = listOf(
+                                                                    FlowStep.ToastLogStep(
+                                                                        name = "抢租成功提示",
+                                                                        message = "已成功跳转支付宝支付！抢租成功，请尽快完成支付",
+                                                                        showToast = true
+                                                                    ),
+                                                                    FlowStep.StopFlowStep(name = "成功跳转支付，停止流程")
+                                                                ),
+                                                                elseSteps = listOf(
+                                                                    FlowStep.ToastLogStep(
+                                                                        name = "未检测到支付跳转",
+                                                                        message = "未检测到支付跳转，返回第一页继续刷新",
+                                                                        showToast = false
+                                                                    )
+                                                                ) + youpinReturnToPage1Steps()
                                                             )
                                                         )
                                                     )
@@ -312,14 +278,21 @@ object PresetTemplates {
                                             )
                                         ),
                                         elseSteps = listOf(
-                                            FlowStep.DelayStep(
-                                                name = "等待后继续下一轮刷新",
-                                                minMs = 400L,
-                                                maxMs = 700L
+                                            FlowStep.ToastLogStep(
+                                                name = "当前页暂无0元租",
+                                                message = "当前页暂无可租「0元租」，返回第一页继续刷新",
+                                                showToast = false
                                             )
-                                        )
+                                        ) + youpinReturnToPage1Steps()
                                     )
                                 )
+                            )
+                        ),
+                        elseSteps = listOf(
+                            FlowStep.DelayStep(
+                                name = "未刷出目标刀皮，等待下轮刷新",
+                                minMs = 350L,
+                                maxMs = 650L
                             )
                         )
                     )

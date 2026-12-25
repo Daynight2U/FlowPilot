@@ -241,7 +241,7 @@ class FlowRunnerTest {
     @Test
     fun youpinKnifeRentalEndToEnd() = runTest {
         val fake = object : AutomationDriver {
-            var screen = "list" // list | restocking | detail | taken_dialog | pay
+            var screen = "page1" // page1 | page2_restock | page2_stock | page3_order | taken_dialog | pay_loading
             var refreshRound = 0
             val clicks = mutableListOf<String>()
             val backs = mutableListOf<SystemKeyAction>()
@@ -252,14 +252,15 @@ class FlowRunnerTest {
 
             override suspend fun findTarget(target: TargetSpec): MatchHit? {
                 val texts = when (screen) {
-                    "list" -> listOf("蝴蝶刀")
-                    "restocking" -> listOf("该饰品正在补货中")
-                    "detail" -> listOf("0元租", "无保障", "先享后付")
+                    "page1" -> listOf("免费领一单", "请输入饰品关键词", "我的资格", "暗影双匕")
+                    "page2_restock" -> listOf("该饰品正在补货中")
+                    "page2_stock" -> listOf("饰品将不间断补充", "0元租")
+                    "page3_order" -> listOf("确认订单", "无保障", "先享后付")
                     "taken_dialog" -> listOf("温馨提示", "该商品已被人下单", "我知道了")
-                    "pay" -> listOf("支付宝", "确认支付")
+                    "pay_loading" -> listOf("Go to Alipay for payment")
                     else -> emptyList()
                 }
-                val matched = texts.firstOrNull { it.contains(target.text, ignoreCase = true) }
+                val matched = texts.firstOrNull { NodeMatcher.matchesText(it, target.text, target.matchMode) }
                 return matched?.let { MatchHit(540, 1200, 300, 1100, 780, 1300, it) }
             }
 
@@ -270,17 +271,21 @@ class FlowRunnerTest {
                 offsetY: Int,
                 jitterPx: Int
             ): MatchHit? {
+                assertEquals(ClickStrategy.GESTURE_ONLY, strategy)
                 val hit = findTarget(target) ?: return null
                 clicks.add(target.text)
                 when {
-                    screen == "list" && target.text == "蝴蝶刀" -> {
-                        screen = if (refreshRound == 1) "restocking" else "detail"
+                    screen == "page1" && target.text == "暗影双匕" -> {
+                        screen = if (refreshRound == 1) "page2_restock" else "page2_stock"
                     }
-                    screen == "detail" && target.text == "先享后付" -> {
-                        screen = if (refreshRound == 2) "taken_dialog" else "pay"
+                    screen == "page2_stock" && target.text == "0元租" -> {
+                        screen = "page3_order"
+                    }
+                    screen == "page3_order" && target.text == "先享后付" -> {
+                        screen = if (refreshRound == 2) "taken_dialog" else "pay_loading"
                     }
                     screen == "taken_dialog" && (target.text == "我知道了" || target.text == "确定") -> {
-                        screen = "detail"
+                        screen = "page3_order"
                     }
                 }
                 return hit
@@ -295,6 +300,7 @@ class FlowRunnerTest {
                 endYRatio: Float,
                 durationMs: Long
             ): Boolean {
+                assertEquals("Must always refresh on Page 1", "page1", screen)
                 if (endYRatio > startYRatio) refreshRound++
                 return true
             }
@@ -304,10 +310,11 @@ class FlowRunnerTest {
             override suspend fun performGlobalAction(action: SystemKeyAction): Boolean {
                 backs.add(action)
                 if (action == SystemKeyAction.BACK) {
-                    if (screen == "restocking" || screen == "detail") {
-                        screen = "list"
-                    } else if (screen == "taken_dialog") {
-                        screen = "detail"
+                    screen = when (screen) {
+                        "page2_restock", "page2_stock" -> "page1"
+                        "page3_order" -> "page2_stock"
+                        "taken_dialog" -> "page3_order"
+                        else -> screen
                     }
                 }
                 return true
@@ -321,9 +328,8 @@ class FlowRunnerTest {
 
         val runner = FlowRunner(fake, this)
         val rawPreset = PresetTemplates.youpinKnifeRental()
-        assertEquals("preset-youpin-knife-rental-v2", rawPreset.id)
+        assertEquals("preset-youpin-knife-rental-v3", rawPreset.id)
 
-        // Speed up delays/timeouts for unit test execution while keeping the exact preset logic tree
         fun speedUp(step: FlowStep): FlowStep = when (step) {
             is FlowStep.PullToRefreshStep -> step.copy(waitAfterMs = 0L)
             is FlowStep.DelayStep -> step.copy(minMs = 0L, maxMs = 0L)
@@ -340,28 +346,31 @@ class FlowRunnerTest {
         val fastPreset = rawPreset.copy(steps = rawPreset.steps.map(::speedUp))
         val vars = runner.runBlockingForTest(fastPreset)
 
-        assertEquals("蝴蝶刀", vars["刀皮关键词"])
+        assertEquals("暗影双匕", vars["刀皮关键词"])
         assertEquals("3", vars["_loopIndex"])
         assertEquals(3, fake.refreshRound)
-        assertEquals("pay", fake.screen)
+        assertEquals("pay_loading", fake.screen)
         assertEquals(
             listOf(
-                "蝴蝶刀",
-                "蝴蝶刀", "0元租", "无保障", "先享后付", "我知道了",
-                "蝴蝶刀", "0元租", "无保障", "先享后付"
+                "暗影双匕",
+                "暗影双匕", "0元租", "无保障", "先享后付", "我知道了",
+                "暗影双匕", "0元租", "无保障", "先享后付"
             ),
             fake.clicks
         )
-        assertEquals(2, fake.backs.size)
+        // Round 1: page2_restock -> page1 (1 back). Round 2: page3_order -> page2_stock -> page1 (2 backs).
+        assertEquals(3, fake.backs.size)
         assertTrue(fake.toasts.any { it.contains("已被人下单") })
         assertTrue(fake.toasts.any { it.contains("抢租成功") })
     }
 
     @Test
-    fun youpinKnifeRentalStartsDirectlyOnZeroRentPage() = runTest {
+    fun youpinKnifeRentalAutoReturnsToPage1First() = runTest {
         val fake = object : AutomationDriver {
-            var screen = "detail" // User starts directly on screenshot's 0元租 page!
+            var screen = "page2_stock" // User accidentally starts on Page 2
+            var refreshedOnPage1 = 0
             val clicks = mutableListOf<String>()
+            val backs = mutableListOf<SystemKeyAction>()
             val toasts = mutableListOf<String>()
 
             override fun getScreenSize(): Pair<Int, Int> = 1080 to 2400
@@ -369,12 +378,14 @@ class FlowRunnerTest {
 
             override suspend fun findTarget(target: TargetSpec): MatchHit? {
                 val texts = when (screen) {
-                    "detail" -> listOf("流浪者匕首", "0元租", "无保障", "先享后付")
-                    "pay" -> listOf("支付宝", "确认支付")
+                    "page1" -> listOf("免费领一单", "请输入饰品关键词", "暗影双匕")
+                    "page2_stock" -> listOf("饰品将不间断补充", "0元租")
+                    "page3_order" -> listOf("确认订单", "无保障", "先享后付")
+                    "pay_loading" -> listOf("Go to Alipay for payment")
                     else -> emptyList()
                 }
                 val matched = texts.firstOrNull { NodeMatcher.matchesText(it, target.text, target.matchMode) }
-                return matched?.let { MatchHit(960, 800, 860, 740, 1040, 860, it) }
+                return matched?.let { MatchHit(540, 1200, 300, 1100, 780, 1300, it) }
             }
 
             override suspend fun clickTarget(
@@ -384,26 +395,40 @@ class FlowRunnerTest {
                 offsetY: Int,
                 jitterPx: Int
             ): MatchHit? {
-                assertEquals(ClickStrategy.GESTURE_ONLY, strategy)
                 val hit = findTarget(target) ?: return null
                 clicks.add(target.text)
-                if (screen == "detail" && target.text == "先享后付") {
-                    screen = "pay"
+                when {
+                    screen == "page1" && target.text == "暗影双匕" -> screen = "page2_stock"
+                    screen == "page2_stock" && target.text == "0元租" -> screen = "page3_order"
+                    screen == "page3_order" && target.text == "先享后付" -> screen = "pay_loading"
                 }
                 return hit
             }
 
             override suspend fun tapCoord(xRatio: Float, yRatio: Float, durationMs: Long, jitterPx: Int): Boolean = true
+
             override suspend fun swipe(
                 startXRatio: Float,
                 startYRatio: Float,
                 endXRatio: Float,
                 endYRatio: Float,
                 durationMs: Long
-            ): Boolean = true
+            ): Boolean {
+                assertEquals("page1", screen)
+                refreshedOnPage1++
+                return true
+            }
 
             override suspend fun inputText(target: TargetSpec, text: String, clearBefore: Boolean): Boolean = true
-            override suspend fun performGlobalAction(action: SystemKeyAction): Boolean = true
+
+            override suspend fun performGlobalAction(action: SystemKeyAction): Boolean {
+                backs.add(action)
+                if (action == SystemKeyAction.BACK && screen == "page2_stock") {
+                    screen = "page1"
+                }
+                return true
+            }
+
             override suspend fun launchApp(packageName: String): Boolean = true
             override fun showToast(message: String) {
                 toasts.add(message)
@@ -427,8 +452,10 @@ class FlowRunnerTest {
         val raw = PresetTemplates.youpinKnifeRental()
         runner.runBlockingForTest(raw.copy(steps = raw.steps.map(::speedUp)))
 
-        assertEquals(listOf("0元租", "无保障", "先享后付"), fake.clicks)
-        assertEquals("pay", fake.screen)
+        assertEquals(1, fake.backs.size)
+        assertEquals(1, fake.refreshedOnPage1)
+        assertEquals(listOf("暗影双匕", "0元租", "无保障", "先享后付"), fake.clicks)
+        assertEquals("pay_loading", fake.screen)
         assertTrue(fake.toasts.any { it.contains("抢租成功") })
     }
 

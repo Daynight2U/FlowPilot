@@ -39,16 +39,16 @@ class FlowRepository(context: Context) {
             }
         }.getOrDefault(emptyList())
 
-        val v2Preset = PresetTemplates.youpinKnifeRental()
+        val latestYoupinPreset = PresetTemplates.youpinKnifeRental()
         val initial = if (loaded.isEmpty()) {
             PresetTemplates.all().also { saveInternal(it) }
-        } else if (loaded.none { it.id == v2Preset.id }) {
-            (listOf(v2Preset) + loaded).also { saveInternal(it) }
+        } else if (loaded.none { it.id == latestYoupinPreset.id }) {
+            (listOf(latestYoupinPreset) + loaded).also { saveInternal(it) }
         } else {
             loaded
         }
         _flows.value = initial
-        _activeFlowId.value = initial.firstOrNull { it.id == v2Preset.id }?.id ?: initial.firstOrNull()?.id
+        _activeFlowId.value = initial.firstOrNull { it.id == latestYoupinPreset.id }?.id ?: initial.firstOrNull()?.id
     }
 
     private fun saveInternal(list: List<AutomationFlow>) {
