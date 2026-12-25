@@ -93,14 +93,14 @@ fun MainScreen() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val openAccessibilitySettings = {
+    val openAccessibilitySettings: () -> Unit = {
         runCatching {
             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         Toast.makeText(context, "请在列表中开启「FlowPilot 智控流」", Toast.LENGTH_LONG).show()
     }
 
-    val openOverlaySettings = {
+    val openOverlaySettings: () -> Unit = {
         val intent = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
             Uri.parse("package:${context.packageName}")
@@ -108,7 +108,7 @@ fun MainScreen() {
         runCatching { context.startActivity(intent) }
     }
 
-    val requestCapturePermission = {
+    val requestCapturePermission: () -> Unit = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -116,7 +116,7 @@ fun MainScreen() {
         captureLauncher.launch(mgr.createScreenCaptureIntent())
     }
 
-    val toggleOverlay = {
+    val toggleOverlay: () -> Unit = {
         if (!Settings.canDrawOverlays(context)) {
             openOverlaySettings()
         } else if (overlayRunning) {
