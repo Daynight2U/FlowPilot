@@ -31,6 +31,7 @@ enum class TextMatchMode(val label: String) {
 
 @Serializable
 enum class TargetType(val label: String) {
+    AUTO_TEXT("智能文字(控件+OCR)"),
     UI_NODE("无障碍控件"),
     OCR_TEXT("屏幕OCR"),
     COLOR("找色"),
@@ -341,6 +342,7 @@ fun FlowStep.typeLabel(): String = when (this) {
 fun TargetSpec.summary(): String {
     val roiHint = if (roi != null) " [限定区域]" else ""
     return when (type) {
+        TargetType.AUTO_TEXT -> "智能文字:「${text.ifBlank { "未填写" }}」(${matchMode.label})$roiHint"
         TargetType.UI_NODE -> {
             val parts = buildList {
                 if (text.isNotBlank()) add("文字「$text」")

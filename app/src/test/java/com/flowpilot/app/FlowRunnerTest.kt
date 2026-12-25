@@ -2,6 +2,8 @@ package com.flowpilot.app
 
 import com.flowpilot.app.engine.AutomationDriver
 import com.flowpilot.app.engine.FlowRunner
+import com.flowpilot.app.engine.NodeMatcher
+import com.flowpilot.app.model.TextMatchMode
 import com.flowpilot.app.model.AutomationFlow
 import com.flowpilot.app.model.BranchSlot
 import com.flowpilot.app.model.ClickStrategy
@@ -319,7 +321,7 @@ class FlowRunnerTest {
 
         val runner = FlowRunner(fake, this)
         val rawPreset = PresetTemplates.youpinKnifeRental()
-        assertEquals("preset-youpin-knife-rental", rawPreset.id)
+        assertEquals("preset-youpin-knife-rental-v2", rawPreset.id)
 
         // Speed up delays/timeouts for unit test execution while keeping the exact preset logic tree
         fun speedUp(step: FlowStep): FlowStep = when (step) {
@@ -353,5 +355,86 @@ class FlowRunnerTest {
         assertEquals(2, fake.backs.size)
         assertTrue(fake.toasts.any { it.contains("已被人下单") })
         assertTrue(fake.toasts.any { it.contains("抢租成功") })
+    }
+
+    @Test
+    fun youpinKnifeRentalStartsDirectlyOnZeroRentPage() = runTest {
+        val fake = object : AutomationDriver {
+            var screen = "detail" // User starts directly on screenshot's 0元租 page!
+            val clicks = mutableListOf<String>()
+            val toasts = mutableListOf<String>()
+
+            override fun getScreenSize(): Pair<Int, Int> = 1080 to 2400
+            override fun getCurrentPackage(): String = "com.youpin.app"
+
+            override suspend fun findTarget(target: TargetSpec): MatchHit? {
+                val texts = when (screen) {
+                    "detail" -> listOf("流浪者匕首", "0元租", "无保障", "先享后付")
+                    "pay" -> listOf("支付宝", "确认支付")
+                    else -> emptyList()
+                }
+                val matched = texts.firstOrNull { NodeMatcher.matchesText(it, target.text, target.matchMode) }
+                return matched?.let { MatchHit(960, 800, 860, 740, 1040, 860, it) }
+            }
+
+            override suspend fun clickTarget(
+                target: TargetSpec,
+                strategy: ClickStrategy,
+                offsetX: Int,
+                offsetY: Int,
+                jitterPx: Int
+            ): MatchHit? {
+                assertEquals(ClickStrategy.GESTURE_ONLY, strategy)
+                val hit = findTarget(target) ?: return null
+                clicks.add(target.text)
+                if (screen == "detail" && target.text == "先享后付") {
+                    screen = "pay"
+                }
+                return hit
+            }
+
+            override suspend fun tapCoord(xRatio: Float, yRatio: Float, durationMs: Long, jitterPx: Int): Boolean = true
+            override suspend fun swipe(
+                startXRatio: Float,
+                startYRatio: Float,
+                endXRatio: Float,
+                endYRatio: Float,
+                durationMs: Long
+            ): Boolean = true
+
+            override suspend fun inputText(target: TargetSpec, text: String, clearBefore: Boolean): Boolean = true
+            override suspend fun performGlobalAction(action: SystemKeyAction): Boolean = true
+            override suspend fun launchApp(packageName: String): Boolean = true
+            override fun showToast(message: String) {
+                toasts.add(message)
+            }
+        }
+
+        fun speedUp(step: FlowStep): FlowStep = when (step) {
+            is FlowStep.PullToRefreshStep -> step.copy(waitAfterMs = 0L)
+            is FlowStep.DelayStep -> step.copy(minMs = 0L, maxMs = 0L)
+            is FlowStep.WaitForConditionStep -> step.copy(timeoutMs = 200L, pollIntervalMs = 50L)
+            is FlowStep.ClickTargetStep -> step.copy(timeoutMs = 100L)
+            is FlowStep.IfBranchStep -> step.copy(
+                thenSteps = step.thenSteps.map(::speedUp),
+                elseSteps = step.elseSteps.map(::speedUp)
+            )
+            is FlowStep.LoopStep -> step.copy(bodySteps = step.bodySteps.map(::speedUp))
+            else -> step
+        }
+
+        val runner = FlowRunner(fake, this)
+        val raw = PresetTemplates.youpinKnifeRental()
+        runner.runBlockingForTest(raw.copy(steps = raw.steps.map(::speedUp)))
+
+        assertEquals(listOf("0元租", "无保障", "先享后付"), fake.clicks)
+        assertEquals("pay", fake.screen)
+        assertTrue(fake.toasts.any { it.contains("抢租成功") })
+    }
+
+    @Test
+    fun matchesTextIgnoresOcrSpaces() {
+        assertTrue(NodeMatcher.matchesText("0 元租", "0元租", TextMatchMode.CONTAINS))
+        assertTrue(NodeMatcher.matchesText("先享 后付", "先享后付", TextMatchMode.EXACT))
     }
 }

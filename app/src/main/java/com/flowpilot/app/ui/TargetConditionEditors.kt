@@ -98,6 +98,45 @@ fun TargetEditorSection(
         }
 
         when (target.type) {
+            TargetType.AUTO_TEXT -> {
+                OutlinedTextField(
+                    value = target.text,
+                    onValueChange = { onChange(target.copy(text = it)) },
+                    label = { Text("目标文字（控件优先，未找到自动 OCR）") },
+                    placeholder = { Text("例如：0元租、无保障、先享后付") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "优先无障碍控件识别，未找到时自动回退离线屏幕 OCR（适合 WebView / H5 / 悠悠有品等页面）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                MatchModeRow(
+                    selected = target.matchMode,
+                    onSelect = { onChange(target.copy(matchMode = it)) }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = target.viewId,
+                        onValueChange = { onChange(target.copy(viewId = it)) },
+                        label = { Text("控件 ID（可选）") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = target.index.toString(),
+                        onValueChange = { onChange(target.copy(index = it.toIntOrNull()?.coerceAtLeast(0) ?: 0)) },
+                        label = { Text("序号") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.45f)
+                    )
+                }
+            }
+
             TargetType.UI_NODE -> {
                 OutlinedTextField(
                     value = target.text,

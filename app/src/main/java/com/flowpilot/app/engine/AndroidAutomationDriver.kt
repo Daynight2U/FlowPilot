@@ -16,6 +16,7 @@ import com.flowpilot.app.service.FlowAccessibilityService
 import com.flowpilot.app.service.ScreenCaptureService
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 class AndroidAutomationDriver(
@@ -37,11 +38,30 @@ class AndroidAutomationDriver(
         val viaProjection = ScreenCaptureService.captureBitmap()
         if (viaProjection != null) return viaProjection
         val service = FlowAccessibilityService.instance ?: return null
+        val first = service.captureScreenBitmap()
+        if (first != null) return first
+        // Android 11+ takeScreenshot() can be rate-limited; retry once after a short delay
+        delay(350L)
         return service.captureScreenBitmap()
     }
 
     override suspend fun findTarget(target: TargetSpec): MatchHit? {
         return when (target.type) {
+            TargetType.AUTO_TEXT -> {
+                val service = FlowAccessibilityService.instance
+                val nodeHit = if (service != null) {
+                    NodeMatcher.findNode(service, target, context.packageName)
+                } else {
+                    null
+                }
+                if (nodeHit != null) return nodeHit
+                val bitmap = grabScreenBitmap() ?: return null
+                try {
+                    OcrEngine.findText(bitmap, target)
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
+            }
             TargetType.UI_NODE -> {
                 val service = FlowAccessibilityService.instance ?: return null
                 NodeMatcher.findNode(service, target, context.packageName)
@@ -102,6 +122,19 @@ class AndroidAutomationDriver(
         jitterPx: Int
     ): MatchHit? {
         val service = FlowAccessibilityService.instance ?: return null
+        if (target.type == TargetType.AUTO_TEXT && strategy == ClickStrategy.AUTO) {
+            val nodeHit = NodeMatcher.clickNodeOrCenter(
+                service = service,
+                target = target,
+                selfPackageName = context.packageName,
+                strategy = strategy,
+                offsetX = offsetX,
+                offsetY = offsetY,
+                jitterPx = jitterPx
+            )
+            if (nodeHit != null) return nodeHit
+        }
+
         if (target.type == TargetType.UI_NODE) {
             return NodeMatcher.clickNodeOrCenter(
                 service = service,
